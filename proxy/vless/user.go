@@ -2,6 +2,7 @@ package vless
 
 import (
 	"net"
+	"time"
 
 	"github.com/vgate-project/vgate-server/model"
 
@@ -64,13 +65,18 @@ func (s *Server) UpdateUsers(users []model.User) {
 	}
 }
 
-func (s *Server) addConn(uuid [16]byte, conn net.Conn) {
+// addConn registers conn under the user and returns its liveness state (for
+// the traffic hot path to stamp on every counted chunk).
+func (s *Server) addConn(uuid [16]byte, conn net.Conn) *connInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now().UnixNano()
+	info := &connInfo{started: now, lastActive: now}
 	if s.userConns[uuid] == nil {
-		s.userConns[uuid] = make(map[net.Conn]struct{})
+		s.userConns[uuid] = make(map[net.Conn]*connInfo)
 	}
-	s.userConns[uuid][conn] = struct{}{}
+	s.userConns[uuid][conn] = info
+	return info
 }
 
 func (s *Server) removeConn(uuid [16]byte, conn net.Conn) {

@@ -101,10 +101,10 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}
 
 	// 1.2.1 Register connection and start counting traffic
-	s.addConn(uuid, conn)
+	info := s.addConn(uuid, conn)
 	defer s.removeConn(uuid, conn)
 	s.addTraffic(uuid, entryNode, int64(n), 0)
-	c := &countingConn{Conn: conn, uuid: uuid, node: entryNode, server: s}
+	c := &countingConn{Conn: conn, uuid: uuid, node: entryNode, server: s, info: info}
 	// 1.3 Addons — decode protobuf to extract flow (was: skip N bytes).
 	// The addons bytes are a protobuf-encoded encoding.Addons message;
 	// flow == "xtls-rprx-vision" activates the Vision flow.
@@ -235,7 +235,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		// Pass the raw conn (not the countingConn) — Vision's UnwrapRawConn
 		// must see the underlying *tls.Conn / *reality.Conn. Traffic is
 		// accounted per chunk via accountReader inside handleTCPVision.
-		s.handleTCPVision(conn, fullAddr, buf[curr:n], uuid, entryNode)
+		s.handleTCPVision(conn, fullAddr, buf[curr:n], uuid, entryNode, info)
 		return
 	}
 	if cmd == CmdTCP {

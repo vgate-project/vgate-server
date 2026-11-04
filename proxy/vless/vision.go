@@ -100,12 +100,13 @@ func peekBuffers(t reflect.Type, p uintptr) (*bytes.Reader, *bytes.Buffer, error
 //	destAddr    — destination host:port
 //	initialData — bytes already read after the VLESS header (buf[curr:n])
 //	uuid        — user UUID, for traffic accounting and Vision traffic-state init
+//	info        — the connection's liveness state, stamped on every counted chunk
 //
 // The caller's countingConn MUST NOT be passed to Vision: proxy.UnwrapRawConn
 // does not recognize vgate's countingConn type, so direct-copy would read/write
 // through the TLS layer (re-encrypting raw inner TLS records → corruption).
 // Traffic is accounted per chunk via accountReader hooks into addTraffic.
-func (s *Server) handleTCPVision(rawConn net.Conn, destAddr string, initialData []byte, uuid [16]byte, entryNode string) {
+func (s *Server) handleTCPVision(rawConn net.Conn, destAddr string, initialData []byte, uuid [16]byte, entryNode string, info *connInfo) {
 	wrapped, input, rawInput, err := setupVisionConn(rawConn)
 	if err != nil {
 		log.Errorf("vision setup failed from %s: %v", rawConn.RemoteAddr(), err)
@@ -149,13 +150,14 @@ func (s *Server) handleTCPVision(rawConn net.Conn, destAddr string, initialData 
 	// other.
 	destReader := &accountReader{
 		Reader: buf.NewReader(limitedDest),
-		fn:     func(n int64) { s.addTraffic(uuid, entryNode, 0, n) },
+		fn:     func(n int64) { info.touch(); s.addTraffic(uuid, entryNode, 0, n) },
 	}
 	destWriter := buf.NewWriter(limitedDest)
 
 	errChan := make(chan error, 2)
 	go func() {
 		errChan <- buf.Copy(&accountReader{Reader: uplinkReader, fn: func(n int64) {
+			info.touch()
 			s.addTraffic(uuid, entryNode, n, 0)
 		}}, destWriter)
 	}()

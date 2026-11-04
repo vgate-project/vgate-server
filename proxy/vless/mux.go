@@ -205,13 +205,17 @@ func (s *Server) handleMux(countingC stdnet.Conn, rawConn stdnet.Conn, initialDa
 		// long-lived Mux tunnel's bytes visible to the 60s delta reports and
 		// quota enforcement while the tunnel stays open.
 		node := ""
+		var info *connInfo
 		if cc, ok := countingC.(*countingConn); ok {
 			node = cc.node
+			info = cc.info
 		}
 		reader = &accountReader{Reader: visionReader, fn: func(n int64) {
+			info.touch()
 			s.addTraffic(uuid, node, n, 0)
 		}}
 		writer = &accountWriter{Writer: visionWriter, fn: func(n int64) {
+			info.touch()
 			s.addTraffic(uuid, node, 0, n)
 		}}
 	} else {

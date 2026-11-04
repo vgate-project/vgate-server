@@ -9,6 +9,12 @@ type Config struct {
 	// download throughput in bytes/sec (0 = unlimited). Enforced locally.
 	SpeedLimitUpBps   int64 `json:"speed_limit_up_bps"`
 	SpeedLimitDownBps int64 `json:"speed_limit_down_bps"`
+	// IdleConnTimeoutSeconds closes registered client connections that have
+	// carried no traffic for longer than this many seconds (0 = disabled). Any
+	// counted byte — including mux/XUDP keepalives — refreshes the timer, so
+	// only truly dead connections (e.g. half-open TCP after a client-side
+	// network loss) are swept.
+	IdleConnTimeoutSeconds int `json:"idle_conn_timeout_seconds,omitempty"`
 	// TrafficSIDs maps Reality short IDs to the virtual child node each one
 	// belongs to, so reported traffic can be attributed to the entry point
 	// (this node vs one of its virtual children) the client actually used.

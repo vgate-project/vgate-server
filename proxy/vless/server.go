@@ -57,14 +57,20 @@ type Server struct {
 	// connections are rejected (backward-compatible single-target behavior).
 	enableMux bool
 
-	// Connection management: active connections indexed by user UUID.
-	userConns map[[16]byte]map[net.Conn]struct{}
+	// Connection management: active connections indexed by user UUID, each
+	// carrying its liveness state for the idle sweeper.
+	userConns map[[16]byte]map[net.Conn]*connInfo
 	// Traffic statistics: incremental byte counters per user UUID and entry
 	// point (real node vs virtual child, distinguished by Reality short ID).
 	userTraffic map[trafficKey]*trafficStat
 	// Local quota enforcement state per user UUID (manager /usage snapshots
 	// + node-side accrual). nil entry / empty map = enforcement off.
 	userQuota map[[16]byte]*quotaState
+
+	// idleTimeout is the idle-connection sweep threshold: registered
+	// connections whose last counted chunk is older than this are closed
+	// (0 = sweeping disabled). Delivered via Config, hot-reloadable.
+	idleTimeout time.Duration
 
 	// nodeID is this node's ID from config.yml, reported alongside traffic so
 	// the manager can verify per-entry attribution claims.
@@ -87,7 +93,7 @@ type Server struct {
 func NewServer() *Server {
 	return &Server{
 		users:         make(map[[16]byte]model.User),
-		userConns:     make(map[[16]byte]map[net.Conn]struct{}),
+		userConns:     make(map[[16]byte]map[net.Conn]*connInfo),
 		userTraffic:   make(map[trafficKey]*trafficStat),
 		userQuota:     make(map[[16]byte]*quotaState),
 		userULimiters: make(map[[16]byte]*rateBucket),
@@ -167,6 +173,21 @@ func (s *Server) UpdateConfig(cfg *model.Config) {
 	}
 	s.sidNode = sidNode
 
+	// Idle-connection sweep threshold (no listener rebind; the sweeper reads
+	// the current value on every pass). Negative values clamp to disabled.
+	idleTimeout := time.Duration(cfg.IdleConnTimeoutSeconds) * time.Second
+	if idleTimeout < 0 {
+		idleTimeout = 0
+	}
+	if idleTimeout != s.idleTimeout {
+		if idleTimeout > 0 {
+			log.Infof("Idle connection sweep enabled: connections without traffic for more than %s will be closed", idleTimeout)
+		} else {
+			log.Infof("Idle connection sweep disabled")
+		}
+		s.idleTimeout = idleTimeout
+	}
+
 	if changed && s.ln != nil {
 		s.ln.Close() // This will cause Start() to break its Accept loop and re-listen.
 	}
@@ -233,6 +254,10 @@ func vlessEqual(a, b model.VLESS) bool {
 // UpdateConfig and transparently re-binds when the port or transport
 // changes.
 func (s *Server) Start() {
+	// Reap connections whose last counted chunk is older than the configured
+	// idle timeout (no-op while the timeout is disabled).
+	go s.idleSweeper()
+
 	for {
 		s.mu.RLock()
 		port := s.port

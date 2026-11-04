@@ -34,11 +34,15 @@ type countingConn struct {
 	uuid   [16]byte
 	node   string // entry point (virtual child node ID); "" = this node
 	server *Server
+	// info is the connection's liveness state for the idle sweeper; every
+	// counted chunk refreshes it. Nil-safe via connInfo.touch.
+	info *connInfo
 }
 
 func (c *countingConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
+		c.info.touch()
 		c.server.addTraffic(c.uuid, c.node, int64(n), 0)
 		c.server.applyLimits(c.uuid, n, 0)
 	}
@@ -48,6 +52,7 @@ func (c *countingConn) Read(b []byte) (int, error) {
 func (c *countingConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	if n > 0 {
+		c.info.touch()
 		c.server.addTraffic(c.uuid, c.node, 0, int64(n))
 		c.server.applyLimits(c.uuid, 0, n)
 	}
