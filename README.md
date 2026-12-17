@@ -43,6 +43,15 @@ starts the VLESS inbound server, then runs a ticker loop that calls `sync()` eve
 pulls config + users (short-circuiting with HTTP 304 when unchanged), applies hot-reload, and posts accumulated per-user,
 per-entry-point traffic back to the manager.
 
+## Check a node in the admin console
+
+1. Open **Nodes → New Node** in the [admin console](https://vgate-project.github.io/components/admin-console).
+   Copy the real node's ID and token into the local configuration below.
+2. Start the server and check **Dashboard → Node Status → Real** after it syncs.
+   Virtual entries inherit their parent's status and do not run another server process.
+3. Select an entry point in **All nodes** to inspect its hourly traffic.
+   An online node may have no traffic yet. The chart shows reported bytes.
+
 ## Local configuration (`config.yml`)
 
 The server's own config file (`config.LoadLocalConfig`, see
