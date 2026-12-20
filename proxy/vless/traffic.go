@@ -1,6 +1,7 @@
 package vless
 
 import (
+	"math"
 	"net"
 	"sync/atomic"
 
@@ -60,24 +61,53 @@ func (c *countingConn) Write(b []byte) (int, error) {
 }
 
 func (s *Server) addTraffic(uuid [16]byte, node string, up, down int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	key := trafficKey{uuid: uuid, node: node}
-	if s.userTraffic[key] == nil {
-		email := ""
-		if user, ok := s.users[uuid]; ok {
-			email = user.Email
+	// Shared readers update established buckets concurrently. The exclusive
+	// snapshot lock keeps counter swaps and quota replacement indivisible.
+	for {
+		s.mu.RLock()
+		stat := s.userTraffic[key]
+		if stat == nil {
+			s.mu.RUnlock()
+			s.mu.Lock()
+			if s.userTraffic[key] == nil {
+				s.userTraffic[key] = &trafficStat{email: s.users[uuid].Email}
+			}
+			s.mu.Unlock()
+			continue
 		}
-		s.userTraffic[key] = &trafficStat{email: email}
+		rate := s.rates[node]
+		delta := addBilled(&stat.up, up, rate) + addBilled(&stat.down, down, rate)
+		q := s.userQuota[uuid]
+		crossed := q != nil && q.quota >= 0 && !q.cut && atomic.AddInt64(&q.accrual, delta) >= q.quota-q.base
+		s.mu.RUnlock()
+		if crossed {
+			s.mu.Lock()
+			if s.userQuota[uuid] == q && !q.cut {
+				s.cutLocked(uuid, q)
+			}
+			s.mu.Unlock()
+		}
+		return
 	}
-	atomic.AddInt64(&s.userTraffic[key].up, up)
-	atomic.AddInt64(&s.userTraffic[key].down, down)
-	// Local quota enforcement: every counted chunk also accrues against the
-	// user's /usage snapshot, cutting the user the moment the effective
-	// remaining hits zero (no-op without a snapshot).
-	if n := up + down; n > 0 {
-		s.accrueQuotaLocked(uuid, s.userTraffic[key].email, n)
+}
+
+// Round the cumulative direction total just as the manager will on receipt.
+func addBilled(counter *int64, n int64, rate float64) int64 {
+	if n == 0 {
+		return 0
 	}
+	total := atomic.AddInt64(counter, n)
+	if rate <= 0 || rate == 1 {
+		return n
+	}
+	return scaled(total, rate) - scaled(total-n, rate)
+}
+func scaled(n int64, rate float64) int64 {
+	if rate <= 0 || rate == 1 {
+		return n
+	}
+	return int64(math.Round(float64(n) * rate))
 }
 
 // accountReader wraps a buf.Reader and reports each chunk's byte count via

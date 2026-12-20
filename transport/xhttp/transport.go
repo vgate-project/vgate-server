@@ -1,11 +1,5 @@
-// Package xhttp is a thin adapter that delegates to xray-core's
-// transport/internet/splithttp leaf package. It replaces the former
-// ~1900-line stdlib port with a ~100-line adapter that calls
-// splithttp.ListenXH directly.
-//
-// Unlike tcp/ws transports (which call security.Wrap inside Listen),
-// xhttp hands the security config to splithttp via MemoryStreamConfig —
-// splithttp applies TLS/Reality internally (hub.go:542-549).
+// Package xhttp uses the pinned Xray configuration and a local copy of the
+// server listener with the upload queue and session ownership fixes.
 package xhttp
 
 import (
@@ -14,6 +8,7 @@ import (
 	"net"
 
 	"github.com/vgate-project/vgate-server/transport"
+	patched "github.com/vgate-project/vgate-server/transport/xhttp/internal/splithttp"
 	"github.com/vgate-project/vgate-server/transport/xraybridge"
 
 	"github.com/xtls/xray-core/transport/internet"
@@ -64,7 +59,7 @@ func (*Transport) Listen(ctx context.Context, addr string, cfg transport.StreamC
 	}
 
 	ln := xraybridge.NewChanListener()
-	xrayLn, err := splithttp.ListenXH(ctx, address, port, streamSettings, ln.AddConn)
+	xrayLn, err := patched.ListenXH(ctx, address, port, streamSettings, ln.AddConn)
 	if err != nil {
 		return nil, err
 	}

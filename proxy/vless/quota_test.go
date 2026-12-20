@@ -2,6 +2,7 @@ package vless
 
 import (
 	"net"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vgate-project/vgate-server/model"
@@ -40,6 +41,7 @@ func TestLocalQuotaCutAndReAdmit(t *testing.T) {
 		t.Error("expected the live connection to be closed on cut")
 	}
 
+	s.GetAndResetTraffic() // the next snapshot includes these bytes
 	// Renewal: a fresh snapshot with headroom re-admits and resets accrual.
 	s.ApplyUsage([]model.UserUsage{{Email: "u@example.com", QuotaBytes: 1000, UsedBytes: 200}})
 	if s.userOverQuota(uuid) {
@@ -105,4 +107,58 @@ func TestUpdateUsersClearsQuotaState(t *testing.T) {
 	if _, ok := s.userQuota[uuid]; ok {
 		t.Error("quota state survived user removal")
 	}
+}
+
+func TestQuotaDuringReport(t *testing.T) {
+	s := NewServer()
+	id := [16]byte{1}
+	s.users[id] = model.User{Email: "a"}
+	s.rates = map[string]float64{"child": 1.5}
+	s.addTraffic(id, "", 10, 0)
+	s.GetAndResetTraffic()
+	s.addTraffic(id, "child", 2, 0)
+	s.ApplyUsage([]model.UserUsage{{Email: "a", UsedBytes: 10, QuotaBytes: 16}})
+	if q := s.userQuota[id]; q.cut || q.accrual != 3 {
+		t.Fatal(q)
+	}
+	s.addTraffic(id, "child", 1, 0)
+	s.addTraffic(id, "child", 1, 0)
+	if !s.userOverQuota(id) {
+		t.Fatal("missed in-flight traffic")
+	}
+}
+func TestConcurrentDrain(t *testing.T) {
+	s := NewServer()
+	id := [16]byte{1}
+	s.users[id] = model.User{Email: "a"}
+	done := make(chan bool, 8)
+	for range 8 {
+		go func() {
+			for range 2000 {
+				s.addTraffic(id, "", 1, 2)
+			}
+			done <- true
+		}()
+	}
+	var up, down int64
+	for range 8 {
+		<-done
+		for _, r := range s.GetAndResetTraffic() {
+			up += r.Up
+			down += r.Down
+		}
+	}
+	if up != 16000 || down != 32000 {
+		t.Fatal(up, down)
+	}
+}
+func BenchmarkTrafficParallel(b *testing.B) {
+	s := NewServer()
+	var seq atomic.Uint64
+	b.RunParallel(func(pb *testing.PB) {
+		id := [16]byte{byte(seq.Add(1))}
+		for pb.Next() {
+			s.addTraffic(id, "", 16384, 0)
+		}
+	})
 }

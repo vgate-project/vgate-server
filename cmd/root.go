@@ -2,6 +2,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -83,7 +84,7 @@ func run() {
 	var server proxy.Inbound = vlessServer
 
 	// 3. Initial sync
-	pendingTraffic := make(map[string]*model.UserTraffic)
+	pendingTraffic := &pendingReport{}
 	sync(client, server, pendingTraffic)
 
 	// 4. Start VLESS server
@@ -98,7 +99,7 @@ func run() {
 	}
 }
 
-func sync(client *api.Client, server proxy.Inbound, pendingTraffic map[string]*model.UserTraffic) {
+func sync(client *api.Client, server proxy.Inbound, pendingTraffic *pendingReport) {
 	log.Debug("Syncing config and users from manager...")
 
 	cfg, err := client.FetchConfig()
@@ -121,44 +122,32 @@ func sync(client *api.Client, server proxy.Inbound, pendingTraffic map[string]*m
 		server.UpdateUsers(users)
 	}
 
-	// 6. Traffic reporting. Deltas are accumulated per (email, entry node) so
-	// virtual-entry traffic stays separate from the real node's.
-	stats := server.GetAndResetTraffic()
-	for _, s := range stats {
-		key := s.Email + "\x00" + s.NodeID
-		if t, ok := pendingTraffic[key]; ok {
-			t.Up += s.Up
-			t.Down += s.Down
-		} else {
-			pendingTraffic[key] = &model.UserTraffic{
-				Email:  s.Email,
-				NodeID: s.NodeID,
-				Up:     s.Up,
-				Down:   s.Down,
-			}
-		}
+	if err := pendingTraffic.flush(client, server); err != nil {
+		log.Errorf("Traffic report pending: %v", err)
+		return
 	}
+	applyUsage(client, server)
+}
 
-	if len(pendingTraffic) > 0 {
-		reportList := make([]model.UserTraffic, 0, len(pendingTraffic))
-		for _, t := range pendingTraffic {
-			reportList = append(reportList, *t)
+type pendingReport struct {
+	id   string
+	rows []model.UserTraffic
+}
+
+// Leave new bytes in the live counters while an earlier batch is unconfirmed.
+func (p *pendingReport) flush(client *api.Client, server proxy.Inbound) error {
+	if len(p.rows) == 0 {
+		p.rows = server.GetAndResetTraffic()
+		if len(p.rows) == 0 {
+			return nil
 		}
-		err := client.ReportTraffic(reportList)
-		if err != nil {
-			log.Errorf("Failed to report traffic: %v. Data will be kept for next report.", err)
-		} else {
-			log.Debugf("Successfully reported traffic for %d users", len(reportList))
-			for k := range pendingTraffic {
-				delete(pendingTraffic, k)
-			}
-			applyUsage(client, server)
-		}
-	} else {
-		// Nothing to report: still refresh the quota snapshots so renewals
-		// and quota changes reach the node while it is idle.
-		applyUsage(client, server)
+		p.id = rand.Text()
 	}
+	if err := client.ReportTraffic(p.id, p.rows); err != nil {
+		return err
+	}
+	*p = pendingReport{}
+	return nil
 }
 
 // usageEndpointMissing fires once when the manager replies 404 to /usage

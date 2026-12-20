@@ -75,6 +75,7 @@ type Server struct {
 	// nodeID is this node's ID from config.yml, reported alongside traffic so
 	// the manager can verify per-entry attribution claims.
 	nodeID string
+	rates  map[string]float64 // billing multipliers by entry point
 	// sidNode maps Reality short IDs to the virtual child node owning each
 	// one (from Config.TrafficSIDs). Short IDs not present here belong to
 	// this (real) node.
@@ -172,6 +173,7 @@ func (s *Server) UpdateConfig(cfg *model.Config) {
 		sidNode[key] = ts.NodeID
 	}
 	s.sidNode = sidNode
+	s.rates = cfg.TrafficMultipliers
 
 	// Idle-connection sweep threshold (no listener rebind; the sweeper reads
 	// the current value on every pass). Negative values clamp to disabled.

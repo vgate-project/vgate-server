@@ -98,8 +98,9 @@ The tables and examples below describe the shape of that manager-delivered node 
 | `ws`    | xray adapter   | xray `MemoryStreamConfig`        |
 | `xhttp` | xray adapter   | xray `MemoryStreamConfig`        |
 
-The `ws` and `xhttp` adapters delegate to xray-core's `websocket.ListenWS` and
-`splithttp.ListenXH` respectively. Both use shared helpers from the
+The `ws` adapter uses Xray's `websocket.ListenWS`. The `xhttp` adapter uses a
+[local Xray listener with backported queue fixes](docs/xhttp-race-fix.md).
+Both use shared helpers from the
 `transport/xraybridge` package (`ChanListener`, protojson config decoding, TLS/Reality protobuf builders).
 
 ### Security layer

@@ -15,8 +15,6 @@ package vless
 // in exchange for not needing global real-time accounting.
 
 import (
-	"sync/atomic"
-
 	"github.com/vgate-project/vgate-server/model"
 
 	log "github.com/sirupsen/logrus"
@@ -48,15 +46,21 @@ func (s *Server) ApplyUsage(usage []model.UserUsage) {
 		emailUUID[u.Email] = uuid
 	}
 
+	// Only counters still live after the last drain are absent from /usage.
+	pending := make(map[[16]byte]int64)
+	for key, stat := range s.userTraffic {
+		rate := s.rates[key.node]
+		pending[key.uuid] += scaled(stat.up, rate) + scaled(stat.down, rate)
+	}
 	newQuota := make(map[[16]byte]*quotaState, len(usage))
 	for _, u := range usage {
 		uuid, ok := emailUUID[u.Email]
 		if !ok {
 			continue // not in this node's user set; nothing to enforce
 		}
-		qs := &quotaState{quota: u.QuotaBytes, base: u.UsedBytes}
-		if u.QuotaBytes >= 0 && u.QuotaBytes-u.UsedBytes <= 0 {
-			qs.cut = true
+		qs := &quotaState{quota: u.QuotaBytes, base: u.UsedBytes, accrual: pending[uuid]}
+		if u.QuotaBytes >= 0 && u.QuotaBytes-u.UsedBytes <= qs.accrual {
+			s.cutLocked(uuid, qs)
 		}
 		newQuota[uuid] = qs
 	}
@@ -78,20 +82,9 @@ func (s *Server) userOverQuota(uuid [16]byte) bool {
 	return s.userOverQuotaLocked(uuid)
 }
 
-// accrueQuotaLocked adds n locally-counted bytes to the user's accrual and,
-// when the effective remaining hits zero, cuts the user: her connections are
-// closed and new handshakes rejected until a later snapshot restores
-// headroom. Called from addTraffic with s.mu held; closing conns under s.mu
-// mirrors UpdateUsers' removal path.
-func (s *Server) accrueQuotaLocked(uuid [16]byte, email string, n int64) {
-	qs, ok := s.userQuota[uuid]
-	if !ok || qs.quota < 0 || n <= 0 {
-		return
-	}
-	remaining := qs.quota - qs.base - atomic.AddInt64(&qs.accrual, n)
-	if remaining > 0 || qs.cut {
-		return
-	}
+// Called under the exclusive snapshot lock.
+func (s *Server) cutLocked(uuid [16]byte, qs *quotaState) {
+	email := s.users[uuid].Email
 	qs.cut = true
 	conns := s.userConns[uuid]
 	log.Warnf("User %s crossed traffic quota locally (cap %d, manager-used %d, node accrual %d); closing %d connections",

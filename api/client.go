@@ -137,12 +137,12 @@ func (c *Client) FetchUsage() ([]model.UserUsage, error) {
 // last successful report — NOT cumulative totals. On the receiving side these
 // increments should be added to the user's stored total.
 // If this call fails, the caller is expected to retain the pending deltas and
-// merge them with the next cycle so no traffic is lost.
-func (c *Client) ReportTraffic(traffic []model.UserTraffic) error {
+// retry the same immutable batch with its original ID.
+func (c *Client) ReportTraffic(id string, traffic []model.UserTraffic) error {
 	resp, err := c.client.R().
 		SetQueryParam("node_id", c.NodeID).
 		SetQueryParam("token", c.Token).
-		SetBody(traffic).
+		SetHeader("X-Report-ID", id).SetBody(traffic).
 		Post(c.BaseURL + "/traffic")
 	if err != nil {
 		return err

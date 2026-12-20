@@ -63,13 +63,13 @@ func setupVisionConn(conn net.Conn) (wrapped net.Conn, input *bytes.Reader, rawI
 		}
 		wrapped = &xraytls.Conn{Conn: typed}
 		t := reflect.TypeOf(typed).Elem() // crypto/tls.Conn (input/rawInput are direct fields)
-		p := uintptr(unsafe.Pointer(typed))
+		p := unsafe.Pointer(typed)
 		input, rawInput, err = peekBuffers(t, p)
 		return
 	case *reality.Conn:
 		wrapped = &xrayreality.Conn{Conn: typed}
 		t := reflect.TypeOf(typed).Elem() // standalone reality.Conn (input/rawInput are direct fields)
-		p := uintptr(unsafe.Pointer(typed))
+		p := unsafe.Pointer(typed)
 		input, rawInput, err = peekBuffers(t, p)
 		return
 	default:
@@ -80,7 +80,7 @@ func setupVisionConn(conn net.Conn) (wrapped net.Conn, input *bytes.Reader, rawI
 // peekBuffers returns pointers to the input/rawInput fields of a tls/reality
 // conn struct via reflection. t is the struct type (e.g. crypto/tls.Conn),
 // p is the base pointer to the struct instance.
-func peekBuffers(t reflect.Type, p uintptr) (*bytes.Reader, *bytes.Buffer, error) {
+func peekBuffers(t reflect.Type, p unsafe.Pointer) (*bytes.Reader, *bytes.Buffer, error) {
 	inputField, ok := t.FieldByName("input")
 	if !ok {
 		return nil, nil, errors.New("vision: target conn has no input field")
@@ -89,8 +89,8 @@ func peekBuffers(t reflect.Type, p uintptr) (*bytes.Reader, *bytes.Buffer, error
 	if !ok {
 		return nil, nil, errors.New("vision: target conn has no rawInput field")
 	}
-	input := (*bytes.Reader)(unsafe.Pointer(p + inputField.Offset))
-	rawInput := (*bytes.Buffer)(unsafe.Pointer(p + rawInputField.Offset))
+	input := (*bytes.Reader)(unsafe.Add(p, inputField.Offset))
+	rawInput := (*bytes.Buffer)(unsafe.Add(p, rawInputField.Offset))
 	return input, rawInput, nil
 }
 

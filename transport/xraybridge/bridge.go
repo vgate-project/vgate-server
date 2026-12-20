@@ -172,6 +172,8 @@ func BuildXrayTLSConfig(raw map[string]interface{}) (*xraytls.Config, error) {
 		Certificate: []*xraytls.Certificate{{
 			Certificate: certPEM,
 			Key:         keyPEM,
+			// The bridge already loaded the PEM. Xray has no file paths to reload.
+			OneTimeLoading: true,
 		}},
 		RejectUnknownSni: vgateCfg.RejectUnknownSNI,
 	}
