@@ -160,3 +160,18 @@ func TestNodeForShortID(t *testing.T) {
 		t.Errorf("unknown sid → %q, want empty (real node)", got)
 	}
 }
+
+func TestMinuteBucketsAcrossReset(t *testing.T) {
+	s := NewServer()
+	var uuid [16]byte
+	s.users[uuid] = model.User{Email: "test"}
+	s.addTrafficAt(uuid, "", 7, 0, 100)
+	s.addTrafficAt(uuid, "", 5, 0, 101)
+	got := map[int64]int64{}
+	for _, d := range s.GetAndResetTraffic() {
+		got[d.Minute] += d.Up
+	}
+	if got[100] != 7 || got[101] != 5 || len(s.userTraffic) != 0 {
+		t.Fatal(got)
+	}
+}

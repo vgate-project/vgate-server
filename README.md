@@ -139,7 +139,9 @@ traffic_sids:
 Each virtual child of this node with a dedicated `reality_sid` gets one entry. On the native
 `tcp` + reality path the accepted connection is a `*reality.Conn` whose public `ClientShortId`
 field holds the short ID the client connected with; the node maps it back to the owning child's
-ID and keys its traffic counters by `(user, entry point)`. The periodic traffic report then
+ID and keys its traffic counters by `(user, entry point, Unix minute)`. Keep the node clock
+synchronized with Manager. The optional `minute` field stays unchanged on retry so Manager can
+separate traffic across a monthly reset. Upgrade Manager first. The periodic traffic report then
 carries `node_id` per delta so the manager can attribute the bytes to the virtual entry point
 instead of this node.
 

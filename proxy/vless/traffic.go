@@ -4,6 +4,7 @@ import (
 	"math"
 	"net"
 	"sync/atomic"
+	"time"
 
 	"github.com/xtls/xray-core/common/buf"
 
@@ -15,8 +16,9 @@ import (
 // virtual child node IDs resolved from the Reality short ID the client
 // connected with.
 type trafficKey struct {
-	uuid [16]byte
-	node string
+	minute int64
+	uuid   [16]byte
+	node   string
 }
 
 // trafficStat holds per-user-per-entry upload/download counters. The counters
@@ -61,7 +63,10 @@ func (c *countingConn) Write(b []byte) (int, error) {
 }
 
 func (s *Server) addTraffic(uuid [16]byte, node string, up, down int64) {
-	key := trafficKey{uuid: uuid, node: node}
+	s.addTrafficAt(uuid, node, up, down, time.Now().Unix()/60)
+}
+func (s *Server) addTrafficAt(uuid [16]byte, node string, up, down, minute int64) {
+	key := trafficKey{uuid: uuid, node: node, minute: minute}
 	// Shared readers update established buckets concurrently. The exclusive
 	// snapshot lock keeps counter swaps and quota replacement indivisible.
 	for {
@@ -159,6 +164,7 @@ func (s *Server) GetAndResetTraffic() []model.UserTraffic {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	current := time.Now().Unix() / 60
 	traffic := make([]model.UserTraffic, 0, len(s.userTraffic))
 	for key, stat := range s.userTraffic {
 		up := atomic.SwapInt64(&stat.up, 0)
@@ -174,18 +180,18 @@ func (s *Server) GetAndResetTraffic() []model.UserTraffic {
 			}
 			if email != "" {
 				traffic = append(traffic, model.UserTraffic{
+					Minute: key.minute,
 					Email:  email,
 					NodeID: key.node,
 					Up:     up,
 					Down:   down,
 				})
 			}
-		} else {
-			// No traffic this time.
-			// If user is also gone from active users, we can delete the stat entry.
-			if _, ok := s.users[key.uuid]; !ok {
-				delete(s.userTraffic, key)
-			}
+		}
+		if key.minute != current {
+			delete(s.userTraffic, key)
+		} else if _, ok := s.users[key.uuid]; !ok {
+			delete(s.userTraffic, key)
 		}
 	}
 	return traffic

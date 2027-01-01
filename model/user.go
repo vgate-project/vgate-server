@@ -20,7 +20,8 @@ type User struct {
 // report, not cumulative totals. The admin frontend is responsible for
 // aggregating these increments to obtain total usage.
 type UserTraffic struct {
-	Email string `json:"email"`
+	Minute int64  `json:"minute,omitempty"` // Unix minute of observation. Zero means a legacy delta.
+	Email  string `json:"email"`
 	// NodeID is the entry point the traffic was measured on (a virtual child
 	// of this node, matched by Reality short ID); empty means this node.
 	NodeID string `json:"node_id,omitempty"`
